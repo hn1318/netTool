@@ -27,20 +27,11 @@ const navWidth = computed(() => (props.collapsed ? "72px" : "220px"));
   <aside class="sidebar" :style="{ width: navWidth }">
     <div class="logo-row" :class="{ collapsed }">
       <div class="logo-mark" :title="collapsed ? '点击切换亮暗主题' : ''" @click="collapsed && emit('toggle-theme')">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-          <path
-            d="M12 2 4 6v6c0 5 3.4 8.7 8 10 4.6-1.3 8-5 8-10V6l-8-4z"
-            fill="none"
-            stroke="url(#lg)"
-            stroke-width="1.8"
-          />
-          <path d="M12 7v5l3 2" stroke="url(#lg)" stroke-width="1.8" stroke-linecap="round" />
-          <defs>
-            <linearGradient id="lg" x1="0" y1="0" x2="24" y2="24">
-              <stop stop-color="#4f8cff" />
-              <stop offset="1" stop-color="#34d399" />
-            </linearGradient>
-          </defs>
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="4.5" cy="12" r="2.2" />
+          <circle cx="19.5" cy="12" r="2.2" />
+          <path d="M6.7 12h8.6" />
+          <path d="M12.6 9.4 15.8 12l-3.2 2.6" />
         </svg>
       </div>
       <transition name="fade">

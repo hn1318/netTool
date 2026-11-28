@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, onMounted } from "vue";
 import Spinner from "../components/Spinner.vue";
+import { getAutostart, setAutostart, getAppSettings, saveAppSettings } from "../api";
+import { toast } from "../composables/toast";
 import type { UserInfo } from "../types";
 
 const props = defineProps<{ user: UserInfo; theme: string }>();
@@ -14,8 +16,9 @@ const saving = ref(false);
 const hasProfile = computed(() => !!(form.value.nickname.trim() || form.value.email.trim()));
 
 const lang = ref(localStorage.getItem("nettool_lang") || "zh-CN");
-const autoStart = ref(localStorage.getItem("nettool_autostart") === "true");
-const minimizeToTray = ref(localStorage.getItem("nettool_tray") === "true");
+const autoStart = ref(false);
+const trayMode = ref(false);
+const prefBusy = ref("");
 
 async function saveProfile() {
   saving.value = true;
@@ -31,14 +34,56 @@ function setLang(l: string) {
   lang.value = l;
   localStorage.setItem("nettool_lang", l);
 }
-function toggleAutoStart() {
-  autoStart.value = !autoStart.value;
-  localStorage.setItem("nettool_autostart", String(autoStart.value));
+
+/** 开机自启：写系统注册表，与「设置 → 启动与关闭」同一份配置 */
+async function toggleAutoStart() {
+  if (prefBusy.value) return;
+  prefBusy.value = "autostart";
+  try {
+    const next = !autoStart.value;
+    const msg = await setAutostart(next);
+    autoStart.value = await getAutostart();
+    toast.success(msg || (autoStart.value ? "已开启开机自启动" : "已关闭开机自启动"));
+  } catch (e) {
+    toast.error("设置开机自启动失败", String(e));
+  } finally {
+    prefBusy.value = "";
+  }
 }
-function toggleTray() {
-  minimizeToTray.value = !minimizeToTray.value;
-  localStorage.setItem("nettool_tray", String(minimizeToTray.value));
+
+/** 最小化到托盘：等价于把关闭行为设为「后台运行」/「每次询问」 */
+async function toggleTray() {
+  if (prefBusy.value) return;
+  prefBusy.value = "tray";
+  try {
+    const settings = await getAppSettings();
+    const next = !trayMode.value;
+    const saved = await saveAppSettings({
+      ...settings,
+      closeBehavior: next ? "tray" : "ask",
+    });
+    trayMode.value = saved.closeBehavior === "tray";
+    toast.success(next ? "关闭窗口时将后台运行" : "关闭窗口时将询问");
+  } catch (e) {
+    toast.error("设置后台运行失败", String(e));
+  } finally {
+    prefBusy.value = "";
+  }
 }
+
+onMounted(async () => {
+  try {
+    autoStart.value = await getAutostart();
+  } catch {
+    /* 非 Windows 或读取失败时保持关闭态 */
+  }
+  try {
+    const settings = await getAppSettings();
+    trayMode.value = settings.closeBehavior === "tray";
+  } catch {
+    /* 忽略 */
+  }
+});
 </script>
 
 <template>
@@ -130,30 +175,45 @@ function toggleTray() {
           <div class="pref-item">
             <div>
               <div class="pref-label">语言</div>
-              <div class="muted small">界面显示语言</div>
+              <div class="muted small">暂仅支持简体中文</div>
             </div>
-            <select class="select" style="width: 140px" @change="setLang(($event.target as HTMLSelectElement).value)">
+            <select
+              class="select"
+              style="width: 140px"
+              disabled
+              @change="setLang(($event.target as HTMLSelectElement).value)"
+            >
               <option value="zh-CN" :selected="lang === 'zh-CN'">简体中文</option>
-              <option value="en-US" :selected="lang === 'en-US'">English</option>
+              <option value="en-US" :selected="lang === 'en-US'">English（未支持）</option>
             </select>
           </div>
           <div class="pref-item">
             <div>
               <div class="pref-label">开机自启动</div>
-              <div class="muted small">系统启动时自动运行</div>
+              <div class="muted small">系统启动时自动运行（写入系统注册表）</div>
             </div>
             <label class="switch">
-              <input type="checkbox" :checked="autoStart" @change="toggleAutoStart" />
+              <input
+                type="checkbox"
+                :checked="autoStart"
+                :disabled="prefBusy === 'autostart'"
+                @change="toggleAutoStart"
+              />
               <span class="slider"></span>
             </label>
           </div>
           <div class="pref-item">
             <div>
               <div class="pref-label">最小化到托盘</div>
-              <div class="muted small">关闭窗口时最小化到系统托盘</div>
+              <div class="muted small">关闭窗口时隐藏到托盘，隧道继续运行</div>
             </div>
             <label class="switch">
-              <input type="checkbox" :checked="minimizeToTray" @change="toggleTray" />
+              <input
+                type="checkbox"
+                :checked="trayMode"
+                :disabled="prefBusy === 'tray'"
+                @change="toggleTray"
+              />
               <span class="slider"></span>
             </label>
           </div>

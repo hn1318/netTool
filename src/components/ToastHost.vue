@@ -63,8 +63,14 @@ const icons: Record<ToastType, string> = {
 }
 :global(.glass) .toast {
   background: var(--toast-bg);
+  /* 只写标准属性，前缀由构建期自动补；两者同时手写会被合并成 -webkit- 一条，
+   * 而 Chromium/WebView2 不支持 -webkit-backdrop-filter */
   backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+}
+@supports (-webkit-backdrop-filter: blur(1px)) {
+  :global(.glass) .toast {
+    -webkit-backdrop-filter: blur(10px);
+  }
 }
 .toast-icon {
   flex-shrink: 0;

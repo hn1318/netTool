@@ -149,7 +149,6 @@ html.glass .toolbar,
 html.glass .log-view {
   background: var(--glass-bg);
   backdrop-filter: var(--glass-filter);
-  -webkit-backdrop-filter: var(--glass-filter);
   border: 1px solid var(--glass-border, var(--border));
   box-shadow: var(--glass-shadow, var(--shadow));
 }
@@ -189,12 +188,37 @@ html.glass .log-view > * {
 html.glass .sidebar {
   background: rgba(15, 19, 26, 0.52);
   backdrop-filter: var(--glass-filter);
-  -webkit-backdrop-filter: var(--glass-filter);
   border-right: 1px solid rgba(255, 255, 255, 0.06);
 }
 html.glass[data-theme="light"] .sidebar {
   background: rgba(255, 255, 255, 0.55);
   border-right: 1px solid rgba(15, 23, 42, 0.06);
+}
+html.glass .topbar {
+  background: rgba(15, 19, 26, 0.52);
+  backdrop-filter: var(--glass-filter);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+html.glass[data-theme="light"] .topbar {
+  background: rgba(255, 255, 255, 0.55);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+/* 旧版 WebKit（Safari）所需的 -webkit- 前缀。
+ * 关键：不要把 -webkit-backdrop-filter 和标准的 backdrop-filter 写进同一条规则——
+ * 构建期 CSS 压缩会把两条合并成一条 -webkit- 声明，而 Chromium/WebView2 并不支持
+ * -webkit-backdrop-filter，于是 dev 有磨砂、打包安装后磨砂消失。
+ * 放进 @supports 里，两者不会被当作重复属性合并。 */
+@supports (-webkit-backdrop-filter: blur(1px)) {
+  html.glass .card,
+  html.glass .modal,
+  html.glass .close-dialog,
+  html.glass .toolbar,
+  html.glass .log-view,
+  html.glass .sidebar,
+  html.glass .topbar {
+    -webkit-backdrop-filter: var(--glass-filter);
+  }
 }
 html.glass .input,
 html.glass .select {

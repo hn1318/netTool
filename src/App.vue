@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, markRaw, watch } from "vue";
 import Sidebar from "./components/Sidebar.vue";
+import TopBar from "./components/TopBar.vue";
+import type { TopBarAction } from "./components/TopBar.vue";
 import PageLoader from "./components/PageLoader.vue";
 import EmptyState from "./components/EmptyState.vue";
 import ToastHost from "./components/ToastHost.vue";
@@ -30,6 +32,10 @@ import {
   closeAction,
   onAppCloseRequest,
   normalizeLogEntries,
+  startFrpc,
+  stopFrpc,
+  getStorageInfo,
+  revealPath,
 } from "./api";
 import type { Profile, TunnelConfig, LogEntry, UserInfo } from "./types";
 
@@ -60,6 +66,21 @@ const navItems = [
 
 const activeView = ref("dashboard");
 const collapsed = ref(false);
+
+// ============ 顶部菜单栏 ============
+const viewTitles: Record<string, string> = {
+  dashboard: "控制面板",
+  tunnels: "隧道管理",
+  profiles: "配置管理",
+  providers: "第三方服务",
+  download: "核心下载",
+  settings: "设置",
+  logs: "日志",
+  user: "用户中心",
+  about: "关于",
+};
+const topbarTitle = computed(() => viewTitles[activeView.value] || "NetTool");
+const topbarSubtitle = computed(() => activeProfile.value?.name || "");
 
 // ============ 关闭行为 ============
 const showCloseDialog = ref(false);
@@ -279,6 +300,97 @@ async function reloadProfiles() {
   }
 }
 
+// ============ 顶部菜单栏：常用操作 ============
+const connectBusy = ref(false);
+
+async function toggleConnect() {
+  if (connectBusy.value) return;
+  connectBusy.value = true;
+  try {
+    if (frpRunning.value) {
+      await stopFrpc();
+      frpRunning.value = false;
+      emitLog("info", "已断开连接");
+    } else {
+      const res = await startFrpc(activeProfile.value);
+      frpRunning.value = true;
+      emitLog("info", `已开始连接 · ${res.profileName}（${res.gateways.length} 个统计网关）`);
+    }
+  } catch (e) {
+    emitLog("error", `连接操作失败：${typeof e === "string" ? e : String(e)}`);
+  } finally {
+    connectBusy.value = false;
+  }
+}
+
+async function openDataDir() {
+  try {
+    const info = await getStorageInfo();
+    await revealPath(info.dataDir || "");
+  } catch (e) {
+    console.error("打开配置目录失败", e);
+  }
+}
+
+async function reloadAll() {
+  await loadAppData();
+  try {
+    const status = await getFrpStatus();
+    frpRunning.value = !!status?.running;
+  } catch {
+    /* 忽略 */
+  }
+}
+
+const topbarActions = computed<TopBarAction[]>(() => [
+  {
+    id: "connect",
+    label: frpRunning.value ? "断开" : "连接",
+    tone: frpRunning.value ? "danger" : "primary",
+    disabled: connectBusy.value || loading.value,
+    icon: frpRunning.value
+      ? `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`
+      : `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`,
+  },
+  {
+    id: "reload",
+    label: "刷新",
+    disabled: loading.value,
+    icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>`,
+  },
+  {
+    id: "logs",
+    label: "日志",
+    active: activeView.value === "logs",
+    icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>`,
+  },
+  {
+    id: "open-dir",
+    label: "配置目录",
+    icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
+  },
+]);
+
+function onTopbarAction(id: string) {
+  switch (id) {
+    case "connect":
+      toggleConnect();
+      break;
+    case "reload":
+      reloadAll();
+      break;
+    case "logs":
+      activeView.value = "logs";
+      break;
+    case "open-dir":
+      openDataDir();
+      break;
+    case "theme":
+      toggleTheme();
+      break;
+  }
+}
+
 // ============ 隧道操作（作用于当前配置） ============
 function addTunnel(t: TunnelConfig) {
   const target = profiles.value.find((p) => p.id === activeProfile.value.id);
@@ -449,7 +561,18 @@ watch(theme, (t) => applyTheme(t));
       <div v-if="saving && !loading" class="top-progress"></div>
     </transition>
 
-    <main class="content">
+    <div class="main-col">
+      <TopBar
+        :title="topbarTitle"
+        :subtitle="topbarSubtitle"
+        :actions="topbarActions"
+        :theme="theme"
+        :running="frpRunning"
+        :busy="connectBusy"
+        @action="onTopbarAction"
+      />
+
+      <main class="content">
       <PageLoader
         v-if="loading"
         title="正在读取本地配置"
@@ -503,7 +626,8 @@ watch(theme, (t) => applyTheme(t));
           @set-theme="setTheme"
         />
       </transition>
-    </main>
+      </main>
+    </div>
     <!-- 关闭确认 -->
     <transition name="fade">
       <div v-if="showCloseDialog" class="close-mask">
@@ -544,6 +668,13 @@ watch(theme, (t) => applyTheme(t));
   width: 100%;
   /* 外壳固定不参与页面切换时的重排 */
   contain: layout paint;
+}
+.main-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 .content {
   flex: 1;

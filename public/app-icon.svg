@@ -1,16 +1,36 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#4f8cff"/>
-      <stop offset="0.55" stop-color="#22d3ee"/>
-      <stop offset="1" stop-color="#34d399"/>
-    </linearGradient>
-    <mask id="tunnel">
-      <rect width="1024" height="1024" fill="#fff"/>
-      <rect x="296" y="480" width="432" height="64" rx="32" fill="#000"/>
-    </mask>
-  </defs>
-  <rect width="1024" height="1024" rx="230" fill="url(#bg)"/>
-  <rect x="176" y="400" width="672" height="224" rx="112" fill="#ffffff" mask="url(#tunnel)"/>
-  <path d="M360 512 H660 M620 484 L660 512 L620 540" fill="none" stroke="#ffffff" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- 深色科技底：纯色圆角方块，无渐变 -->
+  <rect width="1024" height="1024" rx="228" fill="#0f1620"/>
+
+  <!-- 六边形科技外框（芯片/电路感），单色描边 -->
+  <path d="M512 156 L806 326 L806 698 L512 868 L218 698 L218 326 Z"
+        fill="none" stroke="#38bdf8" stroke-width="32" stroke-linejoin="round"/>
+
+  <!-- 电路走线：从隧道两端折向六边形上下角，营造数据传输/电路板科技感 -->
+  <g fill="none" stroke="#38bdf8" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" opacity="0.55">
+    <path d="M346 442 V330 H452"/>
+    <path d="M678 442 V330 H572"/>
+    <path d="M346 582 V694 H452"/>
+    <path d="M678 582 V694 H572"/>
+  </g>
+  <!-- 电路末端焊点 -->
+  <g fill="#38bdf8" opacity="0.75">
+    <circle cx="452" cy="330" r="13"/>
+    <circle cx="572" cy="330" r="13"/>
+    <circle cx="452" cy="694" r="13"/>
+    <circle cx="572" cy="694" r="13"/>
+  </g>
+
+  <!-- 隧道通路：左右两端节点 + 中间连接线 -->
+  <g fill="none" stroke="#38bdf8" stroke-width="46" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="346" cy="512" r="72" fill="#0f1620"/>
+    <circle cx="678" cy="512" r="72" fill="#0f1620"/>
+    <path d="M432 512 H592"/>
+  </g>
+  <!-- 数据包光点：端点 + 中心 -->
+  <g fill="#38bdf8">
+    <circle cx="346" cy="512" r="22"/>
+    <circle cx="678" cy="512" r="22"/>
+    <circle cx="512" cy="512" r="26"/>
+  </g>
 </svg>

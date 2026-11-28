@@ -1,9 +1,23 @@
 <script setup lang="ts">
+import { ref, onMounted } from "vue";
+import { getVersion } from "@tauri-apps/api/app";
+
 const appInfo = {
   name: "NetTool",
-  version: "0.1.0",
   description: "跨平台 FRP 内网穿透连接管理工具",
 };
+
+/** 版本号取自 tauri.conf.json，避免发版时忘记同步 */
+const version = ref("—");
+
+onMounted(async () => {
+  try {
+    version.value = await getVersion();
+  } catch {
+    // 浏览器调试环境没有 Tauri API
+    version.value = "dev";
+  }
+});
 
 const licenses = [
   { name: "Tauri", version: "2.x", license: "MIT / Apache-2.0" },
@@ -38,7 +52,7 @@ function openTauriSite() {
         </svg>
       </div>
       <h1>{{ appInfo.name }}</h1>
-      <div class="version">v{{ appInfo.version }}</div>
+      <div class="version">v{{ version }}</div>
       <p class="muted">{{ appInfo.description }}</p>
     </div>
 

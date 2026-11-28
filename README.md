@@ -1,5 +1,7 @@
 # NetTool — FRP 内网穿透管理工具
 
+> 普通用户请先看 **[使用说明](./使用说明.md)**（安装、界面导览、各服务商登录步骤、常见问题）；本文件偏项目与技术实现。
+
 基于 **Tauri 2.x + Vue 3 + Vite** 的跨平台桌面应用，用于 FRP（fast reverse proxy）内网穿透的配置管理、核心安装与连接运维。
 
 ## 技术栈
@@ -64,6 +66,10 @@ git push origin v0.1.1     # 触发 release.yml
 ```
 
 更细的说明（含失败排查、updater 签名配置）见 [.github/RELEASING.md](.github/RELEASING.md)。
+
+## 构建注意
+
+- **CSS 中不要在同一条规则里同时手写 `backdrop-filter` 与 `-webkit-backdrop-filter`**：Vite 8 / Rolldown 的 CSS 压缩会把两条合并成剩下的那一条（通常是 `-webkit-`），而 Chromium/WebView2 并不支持 `-webkit-backdrop-filter`，表现为 `tauri dev` 有磨砂、打包安装后磨砂消失。只写标准属性即可（构建会按目标自动补前缀），确需前缀时放进 `@supports (-webkit-backdrop-filter: blur(1px))` 块。
 
 ## 使用说明
 
