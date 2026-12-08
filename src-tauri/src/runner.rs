@@ -8,7 +8,7 @@ use crate::traffic::{fetch_proxy_status, Gateway, TrafficSnapshot, TunnelTraffic
 use crate::{emit_log_event, emit_log_event_at, AppState, RuntimeState};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -110,9 +110,10 @@ fn parse_frpc_log(raw: &str) -> (Option<String>, &'static str, String) {
     }
 
     // 1. 提取时间戳（前 19 个字符形如 YYYY-MM-DD HH:MM:SS）
+    //    注意：必须保证在 19 字节处是字符边界，否则切片会 panic（frpc 日志里可能出现多字节字符）
     let mut ts: Option<String> = None;
     let mut rest = line;
-    if line.len() >= 19 {
+    if line.len() >= 19 && line.is_char_boundary(19) {
         let head = &line[..19];
         let b = head.as_bytes();
         let is_ts = b[4] == b'-'
@@ -140,9 +141,9 @@ fn parse_frpc_log(raw: &str) -> (Option<String>, &'static str, String) {
         }
     }
 
-    // 2. 提取级别标记 [I] / [W] / [E] / [D] / [T]
+    // 2. 提取级别标记 [I] / [W] / [E] / [D] / [T]（仅当确为 3 字节 ASCII 且字符边界安全时）
     let (level, rest): (&'static str, &str) =
-        if rest.len() >= 3 && rest.starts_with('[') && rest.as_bytes()[2] == b']' {
+        if rest.len() >= 3 && rest.is_char_boundary(3) && rest.starts_with('[') && rest.as_bytes()[2] == b']' {
             let lv = match rest.as_bytes()[1].to_ascii_uppercase() {
                 b'W' => "warn",
                 b'E' => "error",
@@ -161,6 +162,34 @@ fn parse_frpc_log(raw: &str) -> (Option<String>, &'static str, String) {
         rest.to_string()
     };
     (ts, level, message)
+}
+
+/// 逐字节读取 frpc 输出并按行解析，实时推送到前端日志。
+///
+/// 用 `read_until(b'\n')` + `from_utf8_lossy` 而不是 `lines().map_while(Result::ok)`：
+/// 后者遇到任何一行非 UTF-8（Windows 下本地化报错可能是 GBK）就会**永久停止**读取，
+/// 导致后续 frp 日志全部丢失。这里保证任何单行都不会中断日志流。
+fn spawn_log_reader<R: Read + Send + 'static>(app: tauri::AppHandle, reader: R, is_stderr: bool) {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(reader);
+        let mut buf: Vec<u8> = Vec::with_capacity(512);
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {
+                    let raw = String::from_utf8_lossy(&buf);
+                    let (ts, level, message) = parse_frpc_log(&raw);
+                    if message.is_empty() {
+                        continue;
+                    }
+                    let level = if is_stderr && level == "info" { "warn" } else { level };
+                    emit_log_event_at(&app, level, &message, ts);
+                }
+                Err(_) => break,
+            }
+        }
+    });
 }
 
 fn kill_process_tree(pid: u32) {
@@ -431,29 +460,10 @@ fn start_frpc_inner(
     let pid = child.id();
 
     if let Some(stdout) = child.stdout.take() {
-        let app_clone = app.clone();
-        thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let (ts, level, message) = parse_frpc_log(&line);
-                if message.is_empty() {
-                    continue;
-                }
-                emit_log_event_at(&app_clone, level, &message, ts);
-            }
-        });
+        spawn_log_reader(app.clone(), stdout, false);
     }
     if let Some(stderr) = child.stderr.take() {
-        let app_clone = app.clone();
-        thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let (ts, level, message) = parse_frpc_log(&line);
-                if message.is_empty() {
-                    continue;
-                }
-                let level = if level == "info" { "warn" } else { level };
-                emit_log_event_at(&app_clone, level, &message, ts);
-            }
-        });
+        spawn_log_reader(app.clone(), stderr, true);
     }
 
     // 4. 记录运行态
@@ -742,5 +752,21 @@ mod tests {
 
         let (_, level, _) = parse_frpc_log("WARN something odd");
         assert_eq!(level, "warn");
+    }
+
+    #[test]
+    fn parse_is_utf8_safe_on_multibyte_lines() {
+        // 无时间戳、含多字节中文且长度 >= 19 字节：不得 panic（字节 19 处可能落在字符中间）
+        let raw = "隧道启动成功这是一条没有时间戳的很长的中文日志行用于测试";
+        let (ts, _level, msg) = parse_frpc_log(raw);
+        assert!(ts.is_none());
+        assert!(!msg.is_empty());
+
+        // 带时间戳 + 中文正文：时间戳与级别应正常解析
+        let raw2 = "2026-12-07 00:16:23.917 [I] [proxy] 隧道 demo 启动成功";
+        let (ts2, level2, msg2) = parse_frpc_log(raw2);
+        assert_eq!(ts2.as_deref(), Some("00:16:23"));
+        assert_eq!(level2, "info");
+        assert!(msg2.contains("启动成功"));
     }
 }

@@ -7,6 +7,7 @@ import PageLoader from "./components/PageLoader.vue";
 import EmptyState from "./components/EmptyState.vue";
 import ToastHost from "./components/ToastHost.vue";
 import { applyAppearance, loadAppearance } from "./appearance";
+import { coreState } from "./composables/coreDownload";
 import Dashboard from "./views/Dashboard.vue";
 import Tunnels from "./views/Tunnels.vue";
 import Profiles from "./views/Profiles.vue";
@@ -81,6 +82,12 @@ const viewTitles: Record<string, string> = {
 };
 const topbarTitle = computed(() => viewTitles[activeView.value] || "NetTool");
 const topbarSubtitle = computed(() => activeProfile.value?.name || "");
+const coreDownloadPercent = computed(() => {
+  const p = coreState.progress;
+  if (!p) return 0;
+  if (p.stage === "done") return 100;
+  return Math.floor(p.percent || 0);
+});
 
 // ============ 关闭行为 ============
 const showCloseDialog = ref(false);
@@ -382,6 +389,9 @@ function onTopbarAction(id: string) {
     case "logs":
       activeView.value = "logs";
       break;
+    case "download":
+      activeView.value = "download";
+      break;
     case "open-dir":
       openDataDir();
       break;
@@ -569,6 +579,8 @@ watch(theme, (t) => applyTheme(t));
         :theme="theme"
         :running="frpRunning"
         :busy="connectBusy"
+        :downloading="coreState.downloading"
+        :download-percent="coreDownloadPercent"
         @action="onTopbarAction"
       />
 

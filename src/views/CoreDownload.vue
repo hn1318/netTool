@@ -1,40 +1,16 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
+import { computed, onMounted } from "vue";
 import Spinner from "../components/Spinner.vue";
 import Skeleton from "../components/Skeleton.vue";
-import { toast } from "../composables/toast";
+import { fmtBytes } from "../api";
 import {
-  loadStore,
-  saveStore,
-  STORE_KEYS,
-  detectPlatform,
-  listFrpReleases,
-  downloadFrp,
-  verifyCore,
-  revealPath,
-  onCoreDownload,
-  fmtBytes,
-  FRP_VERSION_FALLBACK,
-} from "../api";
-import type { CoreProgress, InstalledCore, ReleaseInfo } from "../types";
-
-const os = ref("windows");
-const arch = ref("amd64");
-const osLocked = ref(false);
-const archLocked = ref(false);
-
-// 先展示加载动画，不再用内置版本直接冒充真实数据
-const releases = ref<ReleaseInfo[]>([]);
-const selected = ref(loadStore<string>(STORE_KEYS.frpVersion, FRP_VERSION_FALLBACK[0].tag));
-const installed = ref<InstalledCore | null>(null);
-const downloading = ref(false);
-const verifying = ref(false);
-const progress = ref<CoreProgress | null>(null);
-const error = ref("");
-const notice = ref("");
-const source = ref<"github" | "builtin" | "loading">("loading");
-const loadingReleases = ref(true);
-const loadingPlatform = ref(true);
+  coreState as state,
+  initCoreDownload,
+  startCoreDownload,
+  verifyInstalledCore,
+  openCoreDir,
+  selectVersion,
+} from "../composables/coreDownload";
 
 const osOptions = [
   { value: "windows", label: "Windows" },
@@ -50,22 +26,22 @@ const archOptions = [
 ];
 
 const fileName = computed(() => {
-  const ext = os.value === "windows" ? ".zip" : ".tar.gz";
-  return `frp_${selected.value.replace(/^v/, "")}_${os.value}_${arch.value}${ext}`;
+  const ext = state.os === "windows" ? ".zip" : ".tar.gz";
+  return `frp_${state.selected.replace(/^v/, "")}_${state.os}_${state.arch}${ext}`;
 });
 
 const downloadUrl = computed(
-  () => `https://github.com/fatedier/frp/releases/download/${selected.value}/${fileName.value}`
+  () => `https://github.com/fatedier/frp/releases/download/${state.selected}/${fileName.value}`
 );
 
 const percent = computed(() => {
-  if (!progress.value) return 0;
-  if (progress.value.stage === "done") return 100;
-  return Math.floor(progress.value.percent || 0);
+  if (!state.progress) return 0;
+  if (state.progress.stage === "done") return 100;
+  return Math.floor(state.progress.percent || 0);
 });
 
 const stageText = computed(() => {
-  switch (progress.value?.stage) {
+  switch (state.progress?.stage) {
     case "download":
       return "下载中";
     case "retry":
@@ -81,122 +57,9 @@ const stageText = computed(() => {
   }
 });
 
-function selectVersion(tag: string) {
-  selected.value = tag;
-  saveStore(STORE_KEYS.frpVersion, tag);
-}
-
-async function loadPlatform() {
-  loadingPlatform.value = true;
-  try {
-    const p = await detectPlatform();
-    // 默认对齐当前运行平台，避免下载到无法执行的二进制
-    os.value = p.os;
-    arch.value = p.arch;
-    osLocked.value = true;
-    archLocked.value = true;
-    installed.value = p.installed;
-  } catch (e) {
-    console.error(e);
-    error.value = "平台识别失败，请手动选择操作系统与架构";
-  } finally {
-    loadingPlatform.value = false;
-  }
-}
-
-async function loadReleases() {
-  loadingReleases.value = true;
-  source.value = "loading";
-  try {
-    const list = await listFrpReleases(8);
-    if (list.length) {
-      releases.value = list;
-      source.value = "github";
-      if (!releases.value.some((r) => r.tag === selected.value)) {
-        selected.value = list[0].tag;
-      }
-    } else {
-      throw new Error("GitHub 未返回可用版本");
-    }
-  } catch (e) {
-    console.warn("读取 GitHub 版本列表失败，使用内置回退列表", e);
-    releases.value = FRP_VERSION_FALLBACK;
-    source.value = "builtin";
-    if (!releases.value.some((r) => r.tag === selected.value)) {
-      selected.value = releases.value[0].tag;
-    }
-    notice.value = "GitHub 版本列表获取失败，已切换为内置版本列表（仍可正常下载）";
-  } finally {
-    loadingReleases.value = false;
-  }
-}
-
-async function startDownload() {
-  if (downloading.value) return;
-  downloading.value = true;
-  error.value = "";
-  notice.value = "";
-  progress.value = { stage: "download", message: "准备下载...", downloaded: 0, total: 0, percent: 0 };
-  try {
-    const result = await downloadFrp(selected.value, os.value, arch.value);
-    installed.value = {
-      path: result.path,
-      version: result.version,
-      os: result.os,
-      arch: result.arch,
-      installedAt: Date.now(),
-      size: result.size,
-    };
-    notice.value = `frpc ${result.version} 安装完成`;
-    progress.value = { stage: "done", message: notice.value, downloaded: 1, total: 1, percent: 100 };
-  } catch (e) {
-    error.value = typeof e === "string" ? e : String(e);
-    progress.value = { stage: "error", message: error.value, downloaded: 0, total: 0, percent: 0 };
-  } finally {
-    downloading.value = false;
-  }
-}
-
-async function doVerify() {
-  if (!installed.value || verifying.value) return;
-  verifying.value = true;
-  try {
-    const v = await verifyCore(installed.value.path);
-    notice.value = `核心可执行，版本 ${v}`;
-    error.value = "";
-  } catch (e) {
-    error.value = `核心校验失败: ${String(e)}`;
-  } finally {
-    verifying.value = false;
-  }
-}
-
-async function openDataDir() {
-  try {
-    await revealPath(installed.value?.path || "");
-  } catch (e) {
-    error.value = String(e);
-  }
-}
-
-let unlisten: (() => void) | undefined;
-
-onMounted(async () => {
-  await loadPlatform();
-  await loadReleases();
-  unlisten = await onCoreDownload((p) => {
-    progress.value = p;
-  });
+onMounted(() => {
+  initCoreDownload();
 });
-
-watch(notice, (v) => {
-  if (v) toast.success(v);
-});
-watch(error, (v) => {
-  if (v) toast.error("操作失败", v);
-});
-
-onBeforeUnmount(() => unlisten?.());
 </script>
 
 <template>
@@ -206,7 +69,7 @@ onBeforeUnmount(() => unlisten?.());
       <p class="muted small">
         从 GitHub Releases 下载 frpc 可执行文件，默认对齐当前运行平台
         <span class="badge src-badge">
-          {{ source === "loading" ? "正在读取版本" : source === "github" ? "版本来自 GitHub" : "内置版本列表" }}
+          {{ state.source === "loading" ? "正在读取版本" : state.source === "github" ? "版本来自 GitHub" : "内置版本列表" }}
         </span>
       </p>
     </div>
@@ -215,7 +78,7 @@ onBeforeUnmount(() => unlisten?.());
       <!-- 版本 -->
       <div class="card versions-card">
         <h3 class="section-title">选择版本</h3>
-        <div v-if="loadingReleases" class="version-list">
+        <div v-if="state.loadingReleases" class="version-list">
           <div v-for="n in 6" :key="`sk-ver-${n}`" class="version-skeleton">
             <Skeleton width="72px" height="14px" />
             <Skeleton width="110px" height="10px" />
@@ -227,16 +90,16 @@ onBeforeUnmount(() => unlisten?.());
         </div>
         <div v-else class="version-list">
           <button
-            v-for="(v, i) in releases"
+            v-for="(v, i) in state.releases"
             :key="v.tag"
             class="version-item"
-            :class="{ active: selected === v.tag }"
+            :class="{ active: state.selected === v.tag }"
             @click="selectVersion(v.tag)"
           >
             <div class="version-tag">{{ v.tag }}</div>
             <div class="muted small">{{ v.publishedAt }}</div>
             <span v-if="i === 0" class="badge latest">最新</span>
-            <span v-if="installed?.version?.includes(v.version)" class="badge installed-badge">已装</span>
+            <span v-if="state.installed?.version?.includes(v.version)" class="badge installed-badge">已装</span>
           </button>
         </div>
       </div>
@@ -245,7 +108,7 @@ onBeforeUnmount(() => unlisten?.());
       <div class="right-col">
         <div class="card">
           <h3 class="section-title">平台与架构</h3>
-          <div v-if="loadingPlatform" class="platform-grid">
+          <div v-if="state.loadingPlatform" class="platform-grid">
             <div class="field">
               <Skeleton width="90px" height="11px" />
               <Skeleton width="100%" height="38px" radius="8px" />
@@ -261,14 +124,14 @@ onBeforeUnmount(() => unlisten?.());
           </div>
           <div v-else class="platform-grid">
             <div class="field">
-              <label>操作系统{{ osLocked ? "（已自动识别）" : "" }}</label>
-              <select class="select" v-model="os">
+              <label>操作系统{{ state.osLocked ? "（已自动识别）" : "" }}</label>
+              <select class="select" v-model="state.os">
                 <option v-for="o in osOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
               </select>
             </div>
             <div class="field">
-              <label>架构{{ archLocked ? "（已自动识别）" : "" }}</label>
-              <select class="select" v-model="arch">
+              <label>架构{{ state.archLocked ? "（已自动识别）" : "" }}</label>
+              <select class="select" v-model="state.arch">
                 <option v-for="a in archOptions" :key="a.value" :value="a.value">{{ a.label }}</option>
               </select>
             </div>
@@ -286,46 +149,46 @@ onBeforeUnmount(() => unlisten?.());
           </div>
 
           <div class="download-actions">
-            <button class="btn btn-primary" :disabled="downloading || loadingPlatform || loadingReleases" @click="startDownload">
-              <Spinner v-if="downloading" :size="15" :width="2" />
+            <button class="btn btn-primary" :disabled="state.downloading || state.loadingPlatform || state.loadingReleases" @click="startCoreDownload">
+              <Spinner v-if="state.downloading" :size="15" :width="2" />
               <svg v-else viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M12 3v12" /><path d="m8 7 4-4 4 4" /><path d="M4 21h16" />
               </svg>
-              {{ downloading ? "下载中..." : installed ? "重新下载 / 更换版本" : "下载并安装" }}
+              {{ state.downloading ? "下载中..." : state.installed ? "重新下载 / 更换版本" : "下载并安装" }}
             </button>
-            <button class="btn btn-ghost" @click="openDataDir">打开核心目录</button>
+            <button class="btn btn-ghost" @click="openCoreDir">打开核心目录</button>
           </div>
 
-          <div v-if="progress && (downloading || progress.stage === 'done' || progress.stage === 'error')" class="progress-wrap">
+          <div v-if="state.progress && (state.downloading || state.progress.stage === 'done' || state.progress.stage === 'error')" class="progress-wrap">
             <div class="progress-bar">
               <div
                 class="progress-fill"
-                :class="{ fail: progress.stage === 'error' }"
+                :class="{ fail: state.progress.stage === 'error' }"
                 :style="{ width: percent + '%' }"
               ></div>
             </div>
             <span class="small muted progress-text">
               {{ stageText }} {{ percent }}%
-              <template v-if="progress.total > 0">
-                · {{ fmtBytes(progress.downloaded) }} / {{ fmtBytes(progress.total) }}
+              <template v-if="state.progress.total > 0">
+                · {{ fmtBytes(state.progress.downloaded) }} / {{ fmtBytes(state.progress.total) }}
               </template>
             </span>
           </div>
-          <p v-if="progress?.message && downloading" class="muted small mt-2">{{ progress.message }}</p>
-          <p v-if="error" class="error-text">{{ error }}</p>
-          <p v-if="notice && !error" class="ok-text">{{ notice }}</p>
+          <p v-if="state.progress?.message && state.downloading" class="muted small mt-2">{{ state.progress.message }}</p>
+          <p v-if="state.error" class="error-text">{{ state.error }}</p>
+          <p v-if="state.notice && !state.error" class="ok-text">{{ state.notice }}</p>
         </div>
 
         <div class="card">
           <h3 class="section-title">已安装核心</h3>
-          <div v-if="loadingPlatform" class="installed">
+          <div v-if="state.loadingPlatform" class="installed">
             <Skeleton width="40px" height="40px" radius="10px" />
             <div class="installed-main">
               <Skeleton width="70%" height="12px" />
               <Skeleton width="45%" height="10px" />
             </div>
           </div>
-          <div v-else-if="installed" class="installed">
+          <div v-else-if="state.installed" class="installed">
             <div class="installed-icon">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
@@ -333,14 +196,14 @@ onBeforeUnmount(() => unlisten?.());
               </svg>
             </div>
             <div class="installed-main">
-              <div class="installed-path mono">{{ installed.path }}</div>
+              <div class="installed-path mono">{{ state.installed.path }}</div>
               <div class="muted small">
-                版本 {{ installed.version }} · {{ installed.os }}/{{ installed.arch }} · {{ fmtBytes(installed.size) }}
+                版本 {{ state.installed.version }} · {{ state.installed.os }}/{{ state.installed.arch }} · {{ fmtBytes(state.installed.size) }}
               </div>
             </div>
-            <button class="btn btn-ghost btn-sm" :disabled="verifying" @click="doVerify">
-              <Spinner v-if="verifying" :size="12" :width="2" />
-              {{ verifying ? "校验中" : "校验" }}
+            <button class="btn btn-ghost btn-sm" :disabled="state.verifying" @click="verifyInstalledCore">
+              <Spinner v-if="state.verifying" :size="12" :width="2" />
+              {{ state.verifying ? "校验中" : "校验" }}
             </button>
           </div>
           <div v-else class="muted small">尚未安装 frpc 核心，下载后即可在控制面板启动内网穿透</div>
@@ -573,4 +436,3 @@ onBeforeUnmount(() => unlisten?.());
   }
 }
 </style>
-

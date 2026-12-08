@@ -18,6 +18,9 @@ const props = defineProps<{
   theme: string;
   running?: boolean;
   busy?: boolean;
+  /** 核心下载进行中（跨页面常驻显示） */
+  downloading?: boolean;
+  downloadPercent?: number;
 }>();
 
 const emit = defineEmits<{
@@ -54,6 +57,20 @@ const themeIcon = computed(() =>
     </div>
 
     <div class="topbar-actions">
+      <button
+        v-if="downloading"
+        class="dl-chip"
+        title="正在下载 frpc 核心，点击查看"
+        @click="emit('action', 'download')"
+      >
+        <span class="dl-spin">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M21 12a9 9 0 1 1-6.22-8.56" />
+          </svg>
+        </span>
+        核心下载中<span v-if="downloadPercent"> {{ downloadPercent }}%</span>
+      </button>
+
       <button
         v-for="a in actions"
         :key="a.id"
@@ -234,6 +251,28 @@ const themeIcon = computed(() =>
   height: 20px;
   background: var(--border);
   margin: 0 4px;
+}
+.dl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid transparent;
+  transition: all var(--transition);
+  margin-right: 2px;
+}
+.dl-chip:hover {
+  border-color: var(--primary);
+}
+.dl-spin {
+  display: inline-flex;
+  animation: spin 0.9s linear infinite;
 }
 @keyframes spin {
   to {

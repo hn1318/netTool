@@ -322,6 +322,12 @@ fn download_frp_blocking(
         }
         match download_to_file(&app, url, &archive_path) {
             Ok(size) => {
+                // 校验下载内容确实是 ZIP / tar.gz（拦截镜像返回的 HTML 错误页、截断文件等）
+                if let Err(e) = validate_archive(&archive_path, ext) {
+                    last_err = e;
+                    let _ = std::fs::remove_file(&archive_path);
+                    continue;
+                }
                 downloaded_bytes = size;
                 done = true;
                 break;
@@ -337,22 +343,42 @@ fn download_frp_blocking(
         return Err(format!("下载失败: {last_err}"));
     }
 
+    // 解压前清理解压目录，避免上一次失败残留的半套文件混入新的安装结果
+    let _ = std::fs::remove_dir_all(&extract_dir);
     emit_progress(&app, "extract", "下载完成，正在解压...", downloaded_bytes, downloaded_bytes);
     std::fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
-    if ext == "zip" {
-        extract_zip(&archive_path, &extract_dir)?;
+    let extract_res = if ext == "zip" {
+        extract_zip(&archive_path, &extract_dir)
     } else {
-        extract_tar_gz(&archive_path, &extract_dir)?;
+        extract_tar_gz(&archive_path, &extract_dir)
+    };
+    if let Err(e) = extract_res {
+        let msg = format!("解压失败：{e}（压缩包可能损坏，请重试或更换版本）");
+        emit_progress(&app, "error", &msg, 0, 0);
+        let _ = std::fs::remove_file(&archive_path);
+        return Err(msg);
     }
     let _ = std::fs::remove_file(&archive_path);
 
     let name = binary_name(&os);
     let bin = find_file_recursive(&extract_dir, name).ok_or_else(|| {
-        format!(
-            "解压完成但未找到 {name}（解压目录: {}）",
+        let msg = format!(
+            "解压完成但未在压缩包内找到 {name}（解压目录: {}）",
             extract_dir.display()
-        )
+        );
+        emit_progress(&app, "error", &msg, 0, 0);
+        msg
     })?;
+
+    // 关键校验：解压出的可执行文件不能是 0 字节或异常过小（防止空壳文件被当成核心）
+    let bin_size = std::fs::metadata(&bin).map(|m| m.len()).unwrap_or(0);
+    if bin_size < 100 * 1024 {
+        let msg = format!(
+            "解压出的 {name} 大小异常（{bin_size} 字节），已判定为无效核心，请重试或更换版本"
+        );
+        emit_progress(&app, "error", &msg, 0, 0);
+        return Err(msg);
+    }
 
     #[cfg(unix)]
     {
@@ -432,7 +458,32 @@ fn download_to_file(app: &tauri::AppHandle, url: &str, dest: &Path) -> Result<u6
             return Err(format!("下载内容过小({} 字节)，可能不是有效压缩包", meta.len()));
         }
     }
+    // 严格校验：有 Content-Length 时必须下载完整，避免截断的压缩包导致“解压失败”
+    if total > 0 && downloaded < total {
+        return Err(format!("下载不完整：{downloaded}/{total} 字节（可能网络中断）"));
+    }
+    // 确保写入落盘后再返回
+    let _ = file.flush();
+    let _ = file.sync_all();
     Ok(downloaded)
+}
+
+/// 校验归档文件头部魔数，拦截镜像返回的 HTML 错误页或损坏/截断文件
+fn validate_archive(path: &Path, ext: &str) -> Result<(), String> {
+    let mut f = std::fs::File::open(path).map_err(|e| format!("无法读取下载文件: {e}"))?;
+    let mut head = [0u8; 4];
+    let n = f.read(&mut head).map_err(|e| e.to_string())?;
+    if n < 2 {
+        return Err("下载内容为空".to_string());
+    }
+    if ext == "zip" {
+        if !(head[0] == b'P' && head[1] == b'K') {
+            return Err("下载的文件不是有效的 ZIP（可能被镜像拦截或网络中断）".to_string());
+        }
+    } else if !(head[0] == 0x1f && head[1] == 0x8b) {
+        return Err("下载的文件不是有效的 tar.gz（可能被镜像拦截或网络中断）".to_string());
+    }
+    Ok(())
 }
 
 fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
@@ -440,11 +491,18 @@ fn extract_zip(archive: &Path, dest: &Path) -> Result<(), String> {
     let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
-        let name = entry.mangled_name().to_string_lossy().replace('\\', "/");
-        if name.is_empty() || name.ends_with('/') {
+        // enclosed_name 同时做路径穿越防护（拒绝绝对路径与 ..）
+        let Some(rel) = entry.enclosed_name() else {
+            continue;
+        };
+        let out_path = dest.join(&rel);
+        // 关键：目录项必须建成目录。旧实现用 mangled_name().ends_with('/') 判断，
+        // 但 PathBuf 会丢掉结尾斜杠，导致把目录项误建成同名“文件”，
+        // 之后其内部文件创建父目录时报 os error 183（文件已存在）→ 解压整体失败。
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
             continue;
         }
-        let out_path = dest.join(&name);
         if let Some(parent) = out_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -458,19 +516,8 @@ fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), String> {
     let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
     let gz = flate2::read::GzDecoder::new(file);
     let mut tar = tar::Archive::new(gz);
-    let entries = tar.entries().map_err(|e| e.to_string())?;
-    for entry in entries {
-        let mut entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path().map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
-        if path.is_empty() || path.ends_with('/') {
-            continue;
-        }
-        let out_path = dest.join(&path);
-        if let Some(parent) = out_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        entry.unpack(&out_path).map_err(|e| e.to_string())?;
-    }
+    // tar::unpack 会正确处理目录项、文件权限并防止路径穿越
+    tar.unpack(dest).map_err(|e| e.to_string())?;
     Ok(())
 }
 
