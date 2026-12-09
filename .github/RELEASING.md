@@ -72,9 +72,17 @@ npm version <version> --no-git-tag-version   # 改 package.json（不建 tag）
 
 ### 已内置的签名能力
 
-`src-tauri/tauri.conf.json` 的 `bundle.windows.signCommand` 已内置了一段 PowerShell 签名命令：
-- 当环境变量 `WINDOWS_CERT_BASE64` 存在时：把 base64 的 `.pfx` 解码到临时文件，用 `signtool` 以 SHA-256 + 时间戳签名，然后销毁临时 pfx。
+`src-tauri/tauri.conf.json` 的 `bundle.windows.signCommand` 调用仓库内的签名脚本
+`src-tauri/sign-windows.ps1`（路径相对 tauri.conf.json，跨机器可用）：
+
+- 当环境变量 `WINDOWS_CERT_BASE64` 存在时：脚本把 base64 的 `.pfx` 解码到临时文件，用 `signtool`
+   以 SHA-256 + RFC3161 时间戳签名，然后销毁临时 pfx。
 - 当**未配置**时：打印「跳过代码签名」并 `exit 0`，安装包照常构建（只是不签名）。
+
+> 注意：这里用的是「脚本文件 + 简单命令行」，**不要**把一段内联 PowerShell 直接塞进 `signCommand`。
+> Tauri 在打包 NSIS 时会把签名命令原样写进 `!uninstfinalize '<命令>'`，内联命令里的单引号会提前截断
+> NSIS 的引号，导致 `!uninstfinalize expects 1-3 parameters` 构建失败。脚本文件的方式没有这个问题。
+> 同时 `sign-windows.ps1` 保持**纯 ASCII**（PowerShell 5.1 在中文代码页下读取无 BOM 的 UTF-8 会乱码并解析失败）。
 
 ### 如何启用（获取证书后）
 

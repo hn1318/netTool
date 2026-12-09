@@ -44,8 +44,9 @@
           "-NoProfile",
           "-ExecutionPolicy",
           "Bypass",
-          "-Command",
-          "$ErrorActionPreference='Stop'; $cert=$env:WINDOWS_CERT_BASE64; if([string]::IsNullOrWhiteSpace($cert)){ Write-Host '[sign] WINDOWS_CERT_BASE64 未配置，跳过代码签名'; exit 0 }; $file='%1'; $pfx=[IO.Path]::Combine([IO.Path]::GetTempPath(), ('cs_'+[guid]::NewGuid().ToString('N')+'.pfx')); try { [IO.File]::WriteAllBytes($pfx,[Convert]::FromBase64String($cert)); $kits=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\\10\\bin'; $cand=@(); if(Test-Path $kits){ $cand=@(Get-ChildItem $kits -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'x64' } | Sort-Object FullName -Descending) }; $signtool=$null; if($cand.Count -gt 0){ $signtool=$cand[0].FullName } else { $cmd=Get-Command signtool.exe -ErrorAction SilentlyContinue; if($cmd){ $signtool=$cmd.Source } }; if(-not $signtool){ Write-Warning '[sign] 未找到 signtool.exe，跳过签名'; exit 0 }; & $signtool sign /fd SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $file; if($LASTEXITCODE -ne 0){ throw ('signtool 签名失败，退出码 ' + $LASTEXITCODE) }; Write-Host ('[sign] 已签名: ' + $file) } finally { if(Test-Path $pfx){ Remove-Item $pfx -Force -ErrorAction SilentlyContinue } }"
+          "-File",
+          "sign-windows.ps1",
+          "%1"
         ]
       }
     }
