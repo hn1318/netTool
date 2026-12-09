@@ -85,10 +85,15 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # 用于签名更新包（可选）。未配置密钥时也能正常构建安装包，
-          # 只是不产出签名好的自动更新产物。
+          # 用于签名更新包（minisign，可选）。未配置时也能正常构建安装包，
+          # 只是不产出签名好的自动更新产物。注意：这个和 Windows 代码签名/Authenticode 无关。
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Windows 代码签名（Authenticode，用于降低 SmartScreen / 杀毒误报）。
+          # 未配置时签命令自动跳过，安装包仍照常构建（但不签名）。
+          # 配置方法见 .github/RELEASING.md「Windows 代码签名」。
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         with:
           # 手动运行时使用输入版本，否则回退到 tauri.conf.json 的版本。
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', inputs.version || '0.0.0') }}

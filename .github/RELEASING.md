@@ -55,3 +55,49 @@ npm version <version> --no-git-tag-version   # 改 package.json（不建 tag）
 | `Port 1420 is already in use` | 仅出现在本地 `pnpm tauri dev` 多开，与流水线无关 |
 | Release 没有产物 | 查看 Actions 中 `Build and publish` 步骤日志，通常是 bundler 报错 |
 | 需要自动更新（updater） | 需在仓库 Secrets 配置 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`；未配置时安装包照常构建，仅不产出签名更新清单 |
+
+## Windows 代码签名（Authenticode）与「报毒 / SmartScreen」
+
+> 关键结论：**GitHub 不提供、也不会给你的 exe 签名**。GitHub Releases 只是文件托管。
+> 浏览器下载时的「可能有害」和杀毒软件报毒，需要你自己的 **Windows 代码签名证书（Authenticode）**，
+> 在打包时用 `signtool` 签名；这与 Tauri 的 `TAURI_SIGNING_PRIVATE_KEY`（minisign，只用于**自动更新包完整性校验**）是两回事。
+
+### 为什么会产生「报毒 / SmartScreen 提示」
+
+1. **Windows SmartScreen**：未签名或「无信誉」的 MSI/EXE，浏览器（Edge/Chrome 调用 SmartScreen）会提示「Windows 已保护你的电脑」。
+   - 使用 **EV 代码签名证书**：签完立即获得 SmartScreen 信誉，通常不再拦截。
+   - 使用 **OV 代码签名证书**：需要一定下载量/时间积累信誉后才会消失。
+2. **杀毒软件误报**（Heur/Gen/Wacatac 之类）：签名能显著降低但无法 100% 保证；还应避免加壳、向各厂商提交误报样本、保持版本稳定。
+3. **GitHub 托管本身不改变**上面的判断，也不影响证书签名。
+
+### 已内置的签名能力
+
+`src-tauri/tauri.conf.json` 的 `bundle.windows.signCommand` 已内置了一段 PowerShell 签名命令：
+- 当环境变量 `WINDOWS_CERT_BASE64` 存在时：把 base64 的 `.pfx` 解码到临时文件，用 `signtool` 以 SHA-256 + 时间戳签名，然后销毁临时 pfx。
+- 当**未配置**时：打印「跳过代码签名」并 `exit 0`，安装包照常构建（只是不签名）。
+
+### 如何启用（获取证书后）
+
+1. 购买 OV 或 EV 代码签名证书（DigiCert / Sectigo / SSL.com 等），导出为带密码的 `.pfx`。
+2. 把 `.pfx` 转成 base64：
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("path\to\cert.pfx")) | Set-Clipboard
+   ```
+3. 在仓库 **Settings → Secrets and variables → Actions** 新增：
+   - `WINDOWS_CERT_BASE64`：上面复制的 base64
+   - `WINDOWS_CERT_PASSWORD`：pfx 密码
+4. 之后推送 `v*` tag 触发的 release 里，`Build and publish` 步骤会带上这两个变量，自动签名。
+   在本地签名构建：先 `setx WINDOWS_CERT_BASE64 ...` / 设置 `$env:WINDOWS_CERT_PASSWORD`，再 `pnpm tauri build`。
+
+### 验证签名
+
+```powershell
+Get-AuthenticodeSignature .\NetTool_0.6.0_x64-setup.exe | Format-List Status, SignerCertificate
+# Status 应为 Valid；SignerCertificate 是你的公司证书
+```
+
+### 备注
+
+- 若使用 **Azure Trusted Signing / 云签名**：可把 `signCommand` 换成调用其客户端（官方 Tauri 文档有示例），其余流程不变。
+- 证书泄露风险：`.pfx` 只放 Secrets，切勿提交到仓库。
+
